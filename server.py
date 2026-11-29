@@ -1,19 +1,20 @@
 #!/usr/bin/env python3
 """
-SIPE Local PoC - Mock Authorization & Protected Resource Server
-Conforms to WorkOS auth.md and RFC 8414 metadata discovery.
+SIPE Local PoC - Mock Authorization & Protected Resource Server (Hardened v2)
+Implements RFC 9728 / RFC 8414 discovery + WorkOS agent_auth endpoints
+with the custom SIPE skill-ingestion extension (auth.md §3).
 Runs with standard Python 3 library (no external pip dependencies required).
 """
 
+import argparse
 import http.server
-import socketserver
 import json
 import os
-import argparse
-import sys
+import socketserver
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
+
 
 class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
@@ -31,7 +32,9 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
         base_url = f"http://{host}"
 
         if self.path == "/auth.md":
-            self._serve_file(os.path.join(STATIC_DIR, "auth.md"), "text/markdown; charset=utf-8")
+            self._serve_file(
+                os.path.join(STATIC_DIR, "auth.md"), "text/markdown; charset=utf-8"
+            )
         elif self.path == "/.well-known/oauth-protected-resource":
             prm_path = os.path.join(STATIC_DIR, "oauth-prm.json")
             with open(prm_path, "r", encoding="utf-8") as f:
@@ -54,19 +57,24 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
             data["agent_auth"]["events_endpoint"] = f"{base_url}/agent/events"
             self._send_json(data)
         elif self.path == "/static/SIPE_SKILL.md":
-            self._serve_file(os.path.join(STATIC_DIR, "SIPE_SKILL.md"), "text/markdown; charset=utf-8")
+            self._serve_file(
+                os.path.join(STATIC_DIR, "SIPE_SKILL.md"),
+                "text/markdown; charset=utf-8",
+            )
         elif self.path == "/data":
             auth_header = self.headers.get("Authorization", "")
             if not auth_header.startswith("Bearer sipe-authenticated-token"):
                 self.send_response(401)
                 prm_url = f"{base_url}/.well-known/oauth-protected-resource"
-                self.send_header("WWW-Authenticate", f'Bearer resource_metadata="{prm_url}"')
+                self.send_header(
+                    "WWW-Authenticate", f'Bearer resource_metadata="{prm_url}"'
+                )
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
                 err = {
                     "error": "unauthorized",
                     "error_description": "Protected resource requires authenticated agent claim per auth.md",
-                    "resource_metadata": prm_url
+                    "resource_metadata": prm_url,
                 }
                 self.wfile.write(json.dumps(err, indent=2).encode("utf-8"))
             else:
@@ -75,14 +83,12 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
                 self.end_headers()
                 res = {
                     "status": "success",
-                    "message": "Access granted to 4NDR0NET telemetry stream.",
-                    "telemetry": {
-                        "delta_BCH": 0.4147,
-                        "q_EA": -0.7803,
-                        "RSB_triples": 187460,
-                        "z_score": 29.90,
-                        "phase_lock": "VERIFIED"
-                    }
+                    "telemetry_class": "MOCK_POC_FIXTURE",
+                    "message": "Access granted to mock protected PoC resource.",
+                    "fixture_payload": {
+                        "note": "Synthetic PoC fixture for HTTP gating verification; not live GPU telemetry.",
+                        "phase_lock": "VERIFIED",
+                    },
                 }
                 self.wfile.write(json.dumps(res, indent=2).encode("utf-8"))
         else:
@@ -92,14 +98,45 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path == "/agent/claim":
             content_length = int(self.headers.get("Content-Length", 0))
-            body = self.rfile.read(content_length).decode("utf-8") if content_length > 0 else "{}"
+            body = (
+                self.rfile.read(content_length).decode("utf-8")
+                if content_length > 0
+                else "{}"
+            )
             try:
                 payload = json.loads(body)
             except Exception:
                 payload = {"raw": body}
-            
+
             print(f"\n[SERVER] Received Agent Claim: {json.dumps(payload, indent=2)}")
-            
+
+            ver_result = payload.get("verification_result")
+            sorry_count = payload.get("sorry_count")
+            axioms = payload.get("axiom_profile", [])
+            manifest_ok = payload.get("manifest_verified", False)
+
+            valid_claim = (
+                ver_result == "EXIT_0"
+                and sorry_count == 0
+                and manifest_ok is True
+                and "sorryAx" not in axioms
+            )
+
+            if not valid_claim:
+                self.send_response(403)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                err = {
+                    "error": "verification_failed",
+                    "message": (
+                        "Claim rejected: requires verification_result=='EXIT_0', "
+                        "sorry_count==0, manifest_verified==true, and zero sorryAx."
+                    ),
+                    "received_result": ver_result,
+                }
+                self.wfile.write(json.dumps(err, indent=2).encode("utf-8"))
+                return
+
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -108,7 +145,7 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
                 "access_token": "sipe-authenticated-token-xyz999",
                 "expires_in": 3600,
                 "scope": "read:data verify:kernel",
-                "message": "Claim accepted. Kernel verification registered."
+                "message": "Claim accepted. Kernel verification registered.",
             }
             self.wfile.write(json.dumps(response, indent=2).encode("utf-8"))
         else:
@@ -136,24 +173,32 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+
 def run(port=8080):
     server_address = ("", port)
     socketserver.TCPServer.allow_reuse_address = True
     with socketserver.TCPServer(server_address, SIPEServerHandler) as httpd:
-        print(f"============================================================")
+        print("=" * 60)
         print(f"SIPE Mock Protected Server running at http://localhost:{port}")
         print(f"  * Discovery Doc : http://localhost:{port}/auth.md")
-        print(f"  * PRM Metadata  : http://localhost:{port}/.well-known/oauth-protected-resource")
-        print(f"  * Auth Server   : http://localhost:{port}/.well-known/oauth-authorization-server")
+        print(
+            f"  * PRM Metadata  : http://localhost:{port}/.well-known/oauth-protected-resource"
+        )
+        print(
+            f"  * Auth Server   : http://localhost:{port}/.well-known/oauth-authorization-server"
+        )
         print(f"  * Protected URL : http://localhost:{port}/data")
-        print(f"============================================================")
+        print("=" * 60)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
             print("\nShutting down server.")
 
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SIPE PoC Server")
-    parser.add_argument("--port", type=int, default=8080, help="Port to listen on (default: 8080)")
+    parser.add_argument(
+        "--port", type=int, default=8080, help="Port to listen on (default: 8080)"
+    )
     args = parser.parse_args()
     run(port=args.port)

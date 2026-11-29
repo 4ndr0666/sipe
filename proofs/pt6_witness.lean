@@ -104,3 +104,5 @@ theorem oracle_fallacy_unitary_phase_erasure
       rw [h_pi_U1, h_pi_U2]
 
 end OperatorBenchmarkWitness
+
+#print axioms OperatorBenchmarkWitness.oracle_fallacy_unitary_phase_erasure
