@@ -10,11 +10,15 @@ import argparse
 import http.server
 import json
 import os
-import socketserver
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+
+
+class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
 
 
 class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
@@ -29,7 +33,7 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
-        host = self.headers.get("Host", f"localhost:{self.server.server_port}")
+        host = self.headers.get("Host") or f"localhost:{self.server.server_address[1]}"
         base_url = f"http://{host}"
 
         if self.path == "/auth.md":
@@ -109,7 +113,10 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
             except Exception:
                 payload = {"raw": body}
 
-            print(f"\n[SERVER] Received Agent Claim: {json.dumps(payload, indent=2)}")
+            print(
+                f"\n[SERVER] Received Agent Claim: {json.dumps(payload, indent=2)}",
+                flush=True,
+            )
 
             ver_result = payload.get("verification_result")
             sorry_count = payload.get("sorry_count")
@@ -180,23 +187,25 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
 
 def run(port=8080):
     server_address = ("", port)
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(server_address, SIPEServerHandler) as httpd:
-        print("=" * 60)
-        print(f"SIPE Mock Protected Server running at http://localhost:{port}")
-        print(f"  * Discovery Doc : http://localhost:{port}/auth.md")
+    with ReusableThreadingHTTPServer(server_address, SIPEServerHandler) as httpd:
+        bound_port = httpd.server_address[1]
+        print("=" * 60, flush=True)
+        print(f"SIPE Mock Protected Server running at http://localhost:{bound_port}", flush=True)
+        print(f"  * Discovery Doc : http://localhost:{bound_port}/auth.md", flush=True)
         print(
-            f"  * PRM Metadata  : http://localhost:{port}/.well-known/oauth-protected-resource"
+            f"  * PRM Metadata  : http://localhost:{bound_port}/.well-known/oauth-protected-resource",
+            flush=True,
         )
         print(
-            f"  * Auth Server   : http://localhost:{port}/.well-known/oauth-authorization-server"
+            f"  * Auth Server   : http://localhost:{bound_port}/.well-known/oauth-authorization-server",
+            flush=True,
         )
-        print(f"  * Protected URL : http://localhost:{port}/data")
-        print("=" * 60)
+        print(f"  * Protected URL : http://localhost:{bound_port}/data", flush=True)
+        print("=" * 60, flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\nShutting down server.")
+            print("\nShutting down server.", flush=True)
 
 
 if __name__ == "__main__":
