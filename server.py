@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-SIPE Local PoC - Mock Authorization & Protected Resource Server (Hardened v2)
+SIPE Local PoC - Mock Authorization & Protected Resource Server (Hardened v3)
 Implements RFC 9728 / RFC 8414 discovery + WorkOS agent_auth endpoints
 with the custom SIPE skill-ingestion extension (auth.md §3).
 Runs with standard Python 3 library (no external pip dependencies required).
@@ -14,6 +14,7 @@ import socketserver
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
+ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
 
 
 class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
@@ -119,7 +120,9 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
                 ver_result == "EXIT_0"
                 and sorry_count == 0
                 and manifest_ok is True
-                and "sorryAx" not in axioms
+                and isinstance(axioms, list)
+                and len(axioms) > 0
+                and set(axioms).issubset(ALLOWED_AXIOMS)
             )
 
             if not valid_claim:
@@ -130,7 +133,8 @@ class SIPEServerHandler(http.server.SimpleHTTPRequestHandler):
                     "error": "verification_failed",
                     "message": (
                         "Claim rejected: requires verification_result=='EXIT_0', "
-                        "sorry_count==0, manifest_verified==true, and zero sorryAx."
+                        "sorry_count==0, manifest_verified==true, and a non-empty "
+                        "axiom_profile subset of {propext, Classical.choice, Quot.sound}."
                     ),
                     "received_result": ver_result,
                 }

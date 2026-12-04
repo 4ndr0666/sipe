@@ -1,0 +1,3 @@
+'OperatorBenchmarkWitness.oracle_fallacy_unitary_phase_erasure' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
