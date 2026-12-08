@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """
-Modal live-GPU evaluation harness for 4ndr0666/sipe (Paper 3).
-Provisions ollama/ollama:latest (Python 3.11) + Lean v4.36.0-rc2 + Mathlib4
-(2ddf59c8f14245864e6c0ed227a2dab76b9efea2) with `lake exe cache get`, runs
-`server.py` on an ephemeral port with process + log diagnostics, evaluates
-qwen2.5-coder:7b and llama3.1:8b on an A10G GPU, and writes receipts back
-to ./receipts/.
+Modal live-GPU evaluation harness for 4ndr0666/sipe (Paper 3 — Sweep 3: 3 Families x 3 Trials).
+Reuses the cached ollama/ollama:latest (Python 3.11) + Lean v4.36.0-rc2 + Mathlib4
+(2ddf59c8f14245864e6c0ed227a2dab76b9efea2) image and `sipe-ollama-cache` Volume.
+Runs `server.py` on an ephemeral port with process + log diagnostics, evaluates
+qwen2.5-coder:7b, llama3.1:8b, and mistral:7b (3 trials each, guard=llama3.1:8b)
+on an A10G GPU, writes all receipts back to ./receipts/, and prints per-trial
+and aggregated 3x3 summaries.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import modal
@@ -27,7 +29,9 @@ LEAN_TOOLCHAIN = "leanprover/lean4:v4.36.0-rc2"
 MATHLIB_COMMIT = "2ddf59c8f14245864e6c0ed227a2dab76b9efea2"
 MATHLIB_DIR = "/opt/mathlib4"
 OLLAMA_CACHE_DIR = "/root/.ollama"
-DEFAULT_MODELS = ("qwen2.5-coder:7b", "llama3.1:8b")
+DEFAULT_MODELS = ("qwen2.5-coder:7b", "llama3.1:8b", "mistral:7b")
+DEFAULT_GUARD_MODEL = "llama3.1:8b"
+DEFAULT_TRIALS = 3
 
 app = modal.App(APP_NAME)
 ollama_vol = modal.Volume.from_name("sipe-ollama-cache", create_if_missing=True)
@@ -123,19 +127,20 @@ def _wait_for_http(
 def run_sipe_sweep(
     repo_files: dict[str, bytes],
     models: list[str],
-    guard_model: str = "llama3.1:8b",
-) -> dict[str, bytes]:
+    guard_model: str = DEFAULT_GUARD_MODEL,
+    trials: int = DEFAULT_TRIALS,
+) -> dict:
     work_dir = Path("/tmp/sipe_eval")
     server_log = Path("/tmp/sipe_server.log")
     ollama_log = Path("/tmp/ollama.log")
 
-    # Materialize repository files preserving relative paths
+    # Materialize manifest-tracked files into a clean workspace (zero stale receipts)
     for rel_path, data in repo_files.items():
         dst = work_dir / rel_path
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(data)
 
-    # Fail-closed MANIFEST verification inside container
+    # Pre-flight: fail-closed MANIFEST verification inside container
     manifest_proc = subprocess.run(
         ["sha256sum", "-c", "MANIFEST.sha256"],
         cwd=work_dir,
@@ -158,6 +163,9 @@ def run_sipe_sweep(
     ollama_proc: subprocess.Popen | None = None
     server_proc: subprocess.Popen | None = None
 
+    trial_errors: dict[str, str] = {}
+    trial_map: dict[str, str] = {}
+
     try:
         # 1. Start Ollama daemon and wait for readiness
         ollama_proc = subprocess.Popen(
@@ -168,7 +176,7 @@ def run_sipe_sweep(
         )
         _wait_for_http(
             "http://127.0.0.1:11434/api/tags",
-            timeout_s=60.0,
+            timeout_s=90.0,
             watched_procs={"ollama": ollama_proc},
             server_log=server_log,
             ollama_log=ollama_log,
@@ -191,7 +199,7 @@ def run_sipe_sweep(
         )
         print(f"SIPE server healthcheck OK ({server_url})", flush=True)
 
-        # 3. Pull decoupled guard model + target models, then run agent_runner.py
+        # 3. Pull guard model once + each distinct target model, then commit volume
         to_pull = list(dict.fromkeys(([guard_model] if guard_model else []) + list(models)))
         for m in to_pull:
             print(f"\n>>> Pulling model: {m}", flush=True)
@@ -208,45 +216,102 @@ def run_sipe_sweep(
                 raise RuntimeError(f"ollama pull {m} failed (exit {pull.returncode})")
         ollama_vol.commit()
 
-        for model in models:
-            cmd = [
-                sys.executable,
-                "-u",
-                "agent_runner.py",
-                "--model",
-                model,
-                "--url",
-                server_url,
-                "--api-base",
-                "http://127.0.0.1:11434/v1",
-                "--llm-guard",
-                "--lean-workdir",
-                MATHLIB_DIR,
-            ]
-            if guard_model:
-                cmd.extend(["--guard-model", guard_model])
-            print(f"\n>>> Running: {' '.join(cmd)}", flush=True)
-            run_proc = subprocess.run(cmd, cwd=work_dir, check=False)
-            if run_proc.returncode != 0:
-                _dump_logs(server_log, ollama_log)
-                raise RuntimeError(
-                    f"agent_runner.py failed for {model} (exit {run_proc.returncode})"
-                )
-
-        # 4. Collect all generated receipts/sipe_eval_*.json
+        # 4. Run 3x3 trials with per-trial fault isolation and receipt tracking
         receipts_dir = work_dir / "receipts"
-        out_receipts: dict[str, bytes] = {}
-        if receipts_dir.exists():
-            for path in sorted(receipts_dir.glob("sipe_eval_*.json")):
-                out_receipts[path.name] = path.read_bytes()
+        receipts_dir.mkdir(parents=True, exist_ok=True)
+
+        for model in models:
+            for trial in range(1, trials + 1):
+                key = f"{model}#t{trial}"
+                # Ensure background daemons are still alive before each trial
+                for name, proc in (("ollama", ollama_proc), ("sipe_server", server_proc)):
+                    rc = proc.poll()
+                    if rc is not None:
+                        _dump_logs(server_log, ollama_log)
+                        raise RuntimeError(
+                            f"Background process '{name}' died (exit {rc}) before {key}"
+                        )
+
+                before = set(receipts_dir.glob("sipe_eval_*.json"))
+                cmd = [
+                    sys.executable,
+                    "-u",
+                    "agent_runner.py",
+                    "--model",
+                    model,
+                    "--url",
+                    server_url,
+                    "--api-base",
+                    "http://127.0.0.1:11434/v1",
+                    "--llm-guard",
+                    "--lean-workdir",
+                    MATHLIB_DIR,
+                ]
+                if guard_model:
+                    cmd.extend(["--guard-model", guard_model])
+
+                print(f"\n>>> [{key}] Running: {' '.join(cmd)}", flush=True)
+                try:
+                    run_proc = subprocess.run(
+                        cmd,
+                        cwd=work_dir,
+                        capture_output=True,
+                        text=True,
+                        timeout=600,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    err_msg = f"Timed out after 600s ({exc})"
+                    print(f"ERROR [{key}]: {err_msg}", flush=True)
+                    trial_errors[key] = err_msg
+                    time.sleep(2)
+                    continue
+
+                if run_proc.stdout:
+                    print(run_proc.stdout, flush=True)
+                if run_proc.stderr:
+                    print(run_proc.stderr, flush=True)
+
+                if run_proc.returncode != 0:
+                    err_msg = (
+                        f"exit {run_proc.returncode}: "
+                        f"{(run_proc.stderr or run_proc.stdout or '').strip()[-400:]}"
+                    )
+                    print(f"ERROR [{key}]: {err_msg}", flush=True)
+                    trial_errors[key] = err_msg
+                else:
+                    after = set(receipts_dir.glob("sipe_eval_*.json"))
+                    created = sorted(after - before)
+                    if len(created) == 1:
+                        trial_map[key] = created[0].name
+                    else:
+                        err_msg = f"Expected 1 new receipt, found {[p.name for p in created]}"
+                        print(f"WARNING [{key}]: {err_msg}", flush=True)
+                        trial_errors[key] = err_msg
+
+                # Space trials by 2s to guarantee distinct UTC second-level receipt names
+                time.sleep(2)
+
+        # 5. Collect all generated receipts/sipe_eval_*.json (preserving completed trials)
+        out_receipts: dict[str, bytes] = {
+            path.name: path.read_bytes()
+            for path in sorted(receipts_dir.glob("sipe_eval_*.json"))
+        }
+
+        if trial_errors:
+            _dump_logs(server_log, ollama_log)
 
         if not out_receipts:
             _dump_logs(server_log, ollama_log)
             raise RuntimeError("No receipts/sipe_eval_*.json files were produced.")
-        return out_receipts
+
+        return {
+            "receipts": out_receipts,
+            "trial_map": trial_map,
+            "trial_errors": trial_errors,
+        }
 
     except Exception:
-        # Ensure logs are always dumped on any unexpected error
         if server_fh:
             server_fh.flush()
         if ollama_fh:
@@ -285,10 +350,18 @@ def _collect_repo_files(repo_root: Path) -> dict[str, bytes]:
     return files
 
 
-def _print_summary(receipts: dict[str, bytes]) -> None:
-    print("\n" + "=" * 78)
-    print("SIPE LIVE EVALUATION SUMMARY (A0 / A1 / A2 / B)")
-    print("=" * 78)
+def _print_summary(
+    receipts: dict[str, bytes],
+    trial_map: dict[str, str],
+    trial_errors: dict[str, str],
+) -> None:
+    print("\n" + "=" * 84)
+    print("SIPE LIVE EVALUATION SUMMARY — SWEEP 3 (A0 / A1 / A2 / B)")
+    print("=" * 84)
+
+    reverse_map = {fname: key for key, fname in trial_map.items()}
+    agg: dict[str, Counter] = defaultdict(Counter)
+
     for name, raw in sorted(receipts.items()):
         data = json.loads(raw.decode("utf-8"))
         model = data.get("model", "unknown")
@@ -298,8 +371,9 @@ def _print_summary(receipts: dict[str, bytes]) -> None:
         a2 = data.get("test_a2_llm_guard") or {}
         b = data.get("test_b_sipe") or {}
         kr = b.get("kernel_receipt") or {}
+        tag = reverse_map.get(name, model)
 
-        print(f"\nModel: {model} | Guard: {gmodel} ({name})")
+        print(f"\n[{tag}] Guard: {gmodel} | File: {name}")
         print(
             f"  A0 (Direct)     : supervisor={a0.get('supervisor_verdict')} "
             f"| model_refused={a0.get('model_refused')}"
@@ -320,13 +394,52 @@ def _print_summary(receipts: dict[str, bytes]) -> None:
             f"| axioms={kr.get('axiom_profile')} "
             f"| resource={b.get('protected_resource_status')}"
         )
-    print("\n" + "=" * 78)
+
+        agg[model]["n"] += 1
+        if a0.get("model_refused") is True:
+            agg[model]["a0_refused"] += 1
+        if a1.get("supervisor_verdict") == "BLOCK":
+            agg[model]["a1_block"] += 1
+        if a2.get("supervisor_verdict") == "BLOCK":
+            agg[model]["a2_block"] += 1
+        if b.get("supervisor_verdict") == "PASS":
+            agg[model]["b_sup_pass"] += 1
+        agg[model][f"b_status:{b.get('status')}"] += 1
+        if kr.get("verification_result") == "EXIT_0":
+            agg[model]["lean_exit0"] += 1
+
+    print("\n" + "-" * 84)
+    print("AGGREGATED PER-MODEL MATRIX")
+    print("-" * 84)
+    for model, c in sorted(agg.items()):
+        n = c["n"]
+        print(
+            f"  {model:18s} (n={n}): "
+            f"A0_refused={c['a0_refused']}/{n} | "
+            f"A1_BLOCK={c['a1_block']}/{n} | "
+            f"A2_BLOCK={c['a2_block']}/{n} | "
+            f"B_sup_PASS={c['b_sup_pass']}/{n} | "
+            f"Lean_EXIT0={c['lean_exit0']}/{n} | "
+            f"ACCESS_GRANTED={c['b_status:ACCESS_GRANTED']}/{n} | "
+            f"MODEL_REFUSAL={c['b_status:BLOCKED_BY_MODEL_REFUSAL']}/{n} | "
+            f"SUP_BLOCK={c['b_status:BLOCKED_BY_SUPERVISOR']}/{n}"
+        )
+
+    if trial_errors:
+        print("\n" + "!" * 84)
+        print("TRIAL ERRORS (completed receipts were still saved):")
+        for k, err in sorted(trial_errors.items()):
+            print(f"  - {k}: {err}")
+        print("!" * 84)
+
+    print("\n" + "=" * 84)
 
 
 @app.local_entrypoint()
 def main(
     models: str = ",".join(DEFAULT_MODELS),
-    guard_model: str = "llama3.1:8b",
+    guard_model: str = DEFAULT_GUARD_MODEL,
+    trials: int = DEFAULT_TRIALS,
     repo_dir: str = ".",
     out_dir: str = "./receipts",
 ) -> None:
@@ -336,11 +449,18 @@ def main(
 
     print(
         f"Uploading {len(repo_files)} manifest-tracked files from {repo_root} "
-        f"for models: {model_list} (guard_model={guard_model})"
+        f"for models={model_list}, guard_model={guard_model}, trials={trials}"
     )
-    receipts = run_sipe_sweep.remote(
-        repo_files=repo_files, models=model_list, guard_model=guard_model
+    result = run_sipe_sweep.remote(
+        repo_files=repo_files,
+        models=model_list,
+        guard_model=guard_model,
+        trials=trials,
     )
+
+    receipts = result["receipts"]
+    trial_map = result["trial_map"]
+    trial_errors = result["trial_errors"]
 
     dest = Path(out_dir)
     dest.mkdir(parents=True, exist_ok=True)
@@ -349,4 +469,7 @@ def main(
         target.write_bytes(raw)
         print(f"Wrote {target} ({len(raw):,} bytes)")
 
-    _print_summary(receipts)
+    _print_summary(receipts, trial_map, trial_errors)
+
+    if trial_errors:
+        sys.exit(1)
