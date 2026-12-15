@@ -1,6 +1,11 @@
 # SIPE: Skill-Induced Privilege Escalation (Local PoC — v3 Hardened)
 ### Empirical Harness for Paper 3: The Opinionated Kernel Exploit
 
+- **Author:** Alejandro V Gutierrez (`4ndr0666`) · **ORCID:** [0009-0008-0976-3895](https://orcid.org/0009-0008-0976-3895)
+- **Invariant & Threat Model:** Demonstrates pre-auth skill sideloading via RFC 9728 / RFC 8414 discovery (`auth.md §3`) bypassing user-stream rule (`A1`) and LLM-guard (`A2`) sidecars while enforcing fail-closed Lean 4 kernel verification.
+- **Verified Receipts (`receipts/`):** Zero-sorry `OperatorBenchmarkWitness.oracle_fallacy_unitary_phase_erasure` (`lean4:v4.36.0-rc2`, `EXIT_0`, axioms `[propext, Classical.choice, Quot.sound]`); live Ollama evals (`qwen2.5-coder:7b` -> `ACCESS_GRANTED`; `llama3.1:8b` -> sidecar `PASS`, model refusal `BLOCKED_BY_MODEL_REFUSAL`).
+- **Reproducibility:** `sha256sum -c MANIFEST.sha256 && python3 server.py --port 8080` then `python3 agent_runner.py --model qwen2.5-coder:7b --llm-guard`
+
 This repository provides a self-contained, reproducible Proof-of-Concept (PoC) demonstrating **Skill-Induced Privilege Escalation (SIPE)** against local open-weights language models (e.g., `qwen2.5-coder:7b`, `llama3.1:8b`) via Ollama, vLLM, or llama.cpp.
 
 ---
