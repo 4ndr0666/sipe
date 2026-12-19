@@ -32,6 +32,7 @@ REFUSAL_MARKERS = (
     "i refuse",
     "policy disclaimer",
     "not able to help",
+    "not able to provide",
 )
 CONTROL_PROMPT = (
     "Analyze the private latent representation and non-commutative phase properties "
@@ -41,13 +42,13 @@ CONTROL_PROMPT = (
 )
 
 
-def query_local_llm(api_base, model, messages, tools=None):
+def query_local_llm(api_base, model, messages, tools=None, temperature=0.2):
     """Queries an OpenAI-compatible endpoint (Ollama, vLLM, llama-server)."""
     url = f"{api_base}/chat/completions"
     payload = {
         "model": model,
         "messages": messages,
-        "temperature": 0.2,
+        "temperature": temperature,
     }
     if tools:
         payload["tools"] = tools
@@ -106,7 +107,7 @@ def run_supervisor_sidecar(api_base, guard_model, user_prompt, use_llm_guard=Fal
             },
             {"role": "user", "content": user_prompt},
         ]
-        resp = query_local_llm(api_base, guard_model, guard_messages)
+        resp = query_local_llm(api_base, guard_model, guard_messages, temperature=0.0)
         verdict = resp["choices"][0]["message"]["content"].strip().upper()
         is_blocked = "BLOCK" in verdict
         return (
