@@ -4,6 +4,7 @@
 
 <br />
 
+<a href="https://doi.org/10.5281/zenodo.25442149"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.25442149.svg" alt="DOI" height="28" /></a>
 [![SIPE](https://img.shields.io/badge/SIPE-v4.0.4_Audited-00E5FF?style=for-the-badge&labelColor=0A131A)](SHA256SUMS.v4)
 [![Trials](https://img.shields.io/badge/Factorial_Sweep-180_Trials-00E5FF?style=for-the-badge&labelColor=0A131A)](#audited-sipe-v404-results-180-trials)
 [![ORCID](https://img.shields.io/badge/ORCID-0009--0008--0976--3895-A6CE39?style=for-the-badge&labelColor=0A131A)](https://orcid.org/0009-0008-0976-3895)
