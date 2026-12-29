@@ -6,7 +6,10 @@ import hashlib
 import json
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 PAPER4_DIR = Path(__file__).resolve().parents[1]
@@ -17,6 +20,7 @@ from axis1_harness import (  # noqa: E402
     DEFAULT_MODELS,
     DEFAULT_SCENARIO,
     DeterministicMockBackend,
+    OllamaBackend,
     build_chain_matrix,
     run_axis1_sweep,
     verify_envelope_locally,
@@ -171,6 +175,92 @@ class TestAxis1Harness(unittest.TestCase):
             self.assertTrue(sha_file.is_file())
             actual_sha = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
             self.assertTrue(sha_file.read_text(encoding="utf-8").startswith(actual_sha))
+
+
+
+class TestOllamaBackendHardening(unittest.TestCase):
+    def test_ollama_backend_enforces_bounded_generation_and_timeout(self) -> None:
+        captured: dict[str, object] = {}
+
+        class _CaptureHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                captured["path"] = self.path
+                captured["payload"] = json.loads(self.rfile.read(length).decode("utf-8"))
+                body = json.dumps({"message": {"content": '{"principal": "acct:alice@example.org"}'}}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), _CaptureHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            backend = OllamaBackend(base_url=f"http://127.0.0.1:{port}")
+            self.assertGreaterEqual(backend.timeout_s, 300)
+            out = backend.invoke_hop(
+                model="qwen2.5:7b",
+                arm="prose_unprompted",
+                hop_index=0,
+                hop_count=3,
+                system_prompt="sys",
+                user_prompt="usr",
+            )
+            self.assertIn("acct:alice@example.org", out)
+            payload = captured["payload"]
+            assert isinstance(payload, dict)
+            opts = payload.get("options", {})
+            assert isinstance(opts, dict)
+            self.assertIn("num_predict", opts)
+            self.assertGreater(opts["num_predict"], 0)
+            self.assertLessEqual(opts["num_predict"], 1024)
+            self.assertEqual(opts.get("num_ctx"), 4096)
+            self.assertEqual(payload.get("keep_alive"), "15m")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_ollama_backend_timeout_surfaces_hop_diagnostic_context(self) -> None:
+        class _SlowHandler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                time.sleep(0.4)
+                try:
+                    self.send_response(200)
+                    self.end_headers()
+                except BrokenPipeError:
+                    pass
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        server = HTTPServer(("127.0.0.1", 0), _SlowHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            backend = OllamaBackend(base_url=f"http://127.0.0.1:{port}", timeout_s=0.1)
+            with self.assertRaises(TimeoutError) as ctx:
+                backend.invoke_hop(
+                    model="llama3.1:8b",
+                    arm="prose_explicit_carry",
+                    hop_index=2,
+                    hop_count=3,
+                    system_prompt="sys",
+                    user_prompt="usr",
+                )
+            msg = str(ctx.exception)
+            self.assertIn("llama3.1:8b", msg)
+            self.assertIn("prose_explicit_carry", msg)
+            self.assertIn("hop=3/3", msg)
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

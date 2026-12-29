@@ -54,6 +54,12 @@ OLLAMA_CACHE_DIR = "/root/.ollama"
 MODAL_GPU = os.environ.get("MODAL_GPU", "L4")
 MODAL_SCALEDOWN_S = 20
 MODAL_MAX_CONTAINERS = 1
+OLLAMA_ENV: dict[str, str] = {
+    "OLLAMA_HOST": "127.0.0.1:11434",
+    "OLLAMA_MODELS": f"{OLLAMA_CACHE_DIR}/models",
+    "OLLAMA_MAX_LOADED_MODELS": "3",
+    "OLLAMA_KEEP_ALIVE": "15m",
+}
 
 try:
     import modal  # type: ignore[import-not-found]
@@ -184,12 +190,7 @@ if modal is not None:
     paper4_image = (
         modal.Image.from_registry("ollama/ollama:latest", add_python="3.11")
         .apt_install("ca-certificates", "curl", "git")
-        .env(
-            {
-                "OLLAMA_HOST": "127.0.0.1:11434",
-                "OLLAMA_MODELS": f"{OLLAMA_CACHE_DIR}/models",
-            }
-        )
+        .env(OLLAMA_ENV)
         .entrypoint([])
         .add_local_dir(
             str(PAPER4_DIR),
@@ -227,11 +228,16 @@ if modal is not None:
             _ensure_ollama_models(tuple(models))
             ollama_vol.commit()
             return remote_run_axis1(
-                backend=RemoteOllamaBackend("http://127.0.0.1:11434"),
+                backend=RemoteOllamaBackend("http://127.0.0.1:11434", verbose=True),
                 models=tuple(models),
                 hop_counts=tuple(hop_counts),
                 check_firewall=False,
             )
+        except Exception:
+            if log_path.is_file():
+                tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+                print(f"[paper4-ollama-log-tail]\n{tail}", file=sys.stderr, flush=True)
+            raise
         finally:
             proc.terminate()
             try:

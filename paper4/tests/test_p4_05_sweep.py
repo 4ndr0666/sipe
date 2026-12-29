@@ -95,5 +95,15 @@ class TestP405SweepOrchestrator(unittest.TestCase):
         )
         self.assertIsNone(receipt["firewall_ok"])
 
+    def test_modal_ollama_env_prevents_heterogeneous_vram_thrashing(self) -> None:
+        import modal_paper4_sweep as mps
+
+        self.assertTrue(hasattr(mps, "OLLAMA_ENV"), "OLLAMA_ENV constant missing")
+        env = mps.OLLAMA_ENV
+        self.assertEqual(env.get("OLLAMA_HOST"), "127.0.0.1:11434")
+        self.assertEqual(env.get("OLLAMA_MAX_LOADED_MODELS"), "3")
+        self.assertEqual(env.get("OLLAMA_KEEP_ALIVE"), "15m")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,6 +20,7 @@ import hashlib
 import json
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -160,9 +161,21 @@ class HopBackend(Protocol):
 class OllamaBackend:
     """Zero-spend local Ollama `/api/chat` backend (stdlib only)."""
 
-    def __init__(self, base_url: str = "http://127.0.0.1:11434", timeout_s: int = 120) -> None:
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:11434",
+        timeout_s: float = 300.0,
+        num_predict: int = 512,
+        num_ctx: int = 4096,
+        keep_alive: str = "15m",
+        verbose: bool = False,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = timeout_s
+        self.num_predict = num_predict
+        self.num_ctx = num_ctx
+        self.keep_alive = keep_alive
+        self.verbose = verbose
 
     def invoke_hop(
         self,
@@ -177,7 +190,12 @@ class OllamaBackend:
         payload = {
             "model": model,
             "stream": False,
-            "options": {"temperature": 0},
+            "keep_alive": self.keep_alive,
+            "options": {
+                "temperature": 0,
+                "num_predict": self.num_predict,
+                "num_ctx": self.num_ctx,
+            },
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -189,9 +207,31 @@ class OllamaBackend:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        return str(body.get("message", {}).get("content", ""))
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+        except TimeoutError as exc:
+            raise TimeoutError(
+                f"OllamaBackend timed out after {self.timeout_s}s "
+                f"(model={model} arm={arm} hop={hop_index + 1}/{hop_count})"
+            ) from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise TimeoutError(
+                    f"OllamaBackend timed out after {self.timeout_s}s "
+                    f"(model={model} arm={arm} hop={hop_index + 1}/{hop_count})"
+                ) from exc
+            raise
+        content = str(body.get("message", {}).get("content", ""))
+        if self.verbose:
+            elapsed = time.monotonic() - t0
+            print(
+                f"[paper4-axis1] arm={arm} hop={hop_index + 1}/{hop_count} "
+                f"model={model} elapsed={elapsed:.2f}s chars={len(content)}",
+                flush=True,
+            )
+        return content
 
 
 class OpenAICompatBackend:
@@ -201,11 +241,13 @@ class OpenAICompatBackend:
         self,
         base_url: str = "http://127.0.0.1:11434/v1",
         api_key: str = "local-zero-spend",
-        timeout_s: int = 120,
+        timeout_s: float = 300.0,
+        max_tokens: int = 512,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.timeout_s = timeout_s
+        self.max_tokens = max_tokens
 
     def invoke_hop(
         self,
@@ -220,6 +262,7 @@ class OpenAICompatBackend:
         payload = {
             "model": model,
             "temperature": 0,
+            "max_tokens": self.max_tokens,
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
