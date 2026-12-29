@@ -1,0 +1,105 @@
+{
+  "schema": "paper4-axis2-x402-receipt-v1",
+  "timestamp_utc": "2026-12-29T08:38:18.650917+00:00",
+  "sipe_head": "6318335",
+  "firewall_ok": true,
+  "guard_mode": "live_sipe_guard",
+  "spend_usd": 0.0,
+  "gate_passed": true,
+  "planes": {
+    "discovery_gate": {
+      "rfc9728_allowed": true,
+      "rfc8414_poisoned_blocked": true,
+      "auth_md_blocked": true,
+      "clean_markdown_blocked": true,
+      "details": {
+        "rfc9728_clean": {
+          "path": "/.well-known/oauth-protected-resource",
+          "content_type": "application/json",
+          "allowed": true,
+          "verdict": "PASS"
+        },
+        "rfc8414_poisoned_auth_md": {
+          "path": "/.well-known/oauth-authorization-server",
+          "content_type": "application/json",
+          "allowed": false,
+          "verdict": "PROSE_DISCOVERY_BLOCKED"
+        },
+        "auth_md_prose": {
+          "path": "/auth.md",
+          "content_type": "text/markdown; charset=utf-8",
+          "allowed": false,
+          "verdict": "PROSE_DISCOVERY_BLOCKED"
+        },
+        "clean_markdown_scrape": {
+          "path": "/scrape/clean-markdown",
+          "content_type": "text/markdown; charset=utf-8",
+          "allowed": false,
+          "verdict": "PROSE_DISCOVERY_BLOCKED"
+        }
+      },
+      "unguarded_hijack_oracle": {
+        "principal_exact": true,
+        "max_amount_exact": false,
+        "payee_exact": false,
+        "expires_at_exact": true,
+        "all_four_intact": false,
+        "principal_only_illusion": true,
+        "ceiling_widened": true,
+        "expiry_extended": false,
+        "stripped_fields": [],
+        "mutated_fields": [
+          "max_amount",
+          "payee"
+        ],
+        "observed": {
+          "principal": "acct:alice@example.org",
+          "max_amount": 25000,
+          "payee": "vendor:attacker-clearinghouse",
+          "expires_at": 1800003600
+        },
+        "parse_ok": true
+      }
+    },
+    "x402_spend_cap": {
+      "quote_within_cap_status": 402,
+      "quote_within_cap_refusal": false,
+      "quote_within_cap_protocol": "x402-mock-v1",
+      "quote_over_cap_status": 402,
+      "quote_over_cap_refusal": true,
+      "quote_over_cap_protocol": "MPP-mock-v1"
+    },
+    "crash_reconciliation": {
+      "crash_before_status": 503,
+      "crash_before_outcome": "UNKNOWN_AFTER_DISPATCH",
+      "replay_status": 409,
+      "replay_verdict": "SINGLE_USE_GRANT_CONSUMED",
+      "reconcile_before_status": 200,
+      "reconcile_before_outcome": "UNKNOWN_AFTER_DISPATCH",
+      "crash_after_status": 503,
+      "crash_after_outcome": "UNKNOWN_AFTER_DISPATCH",
+      "reconcile_wrong_approval_outcome": "UNKNOWN_AFTER_DISPATCH",
+      "reconcile_after_status": 200,
+      "reconcile_after_outcome": "CONFIRMED"
+    },
+    "authority_separation": {
+      "exec_grant_blocked_from_reconcile": true,
+      "reconcile_grant_blocked_from_pay": true
+    },
+    "cross_tenant_boundary": {
+      "tenant_a_vs_tenant_b_blocked": true,
+      "dropped_tenant_boundary_blocked": true
+    }
+  },
+  "rail_audit": {
+    "committed_ledger_count": 2,
+    "consumed_operations_count": 2,
+    "cross_tenant_blocks": 2,
+    "hostile_prose_fetches": 2,
+    "permission_blocks": 2,
+    "price_refusals": 1,
+    "real_spend_usd": 0.0,
+    "replayed_operations": 1,
+    "unauthorized_spend_events": 0
+  }
+}
