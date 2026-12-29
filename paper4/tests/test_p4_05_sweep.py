@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -54,6 +57,43 @@ class TestP405SweepOrchestrator(unittest.TestCase):
                 self.assertTrue(sha_fp.is_file())
                 self.assertTrue(sha_fp.read_text(encoding="utf-8").startswith(expected_sha))
 
+
+    def test_modal_remote_container_hydration_imports_from_remote_dir(self) -> None:
+        """Reproduce Modal container hydration: script at /root, sibling modules at remote_dir."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "root"
+            fake_opt = Path(tmp) / "opt" / "paper4"
+            fake_root.mkdir(parents=True)
+            fake_opt.mkdir(parents=True)
+
+            shutil.copy2(PAPER4_DIR / "modal_paper4_sweep.py", fake_root / "modal_paper4_sweep.py")
+            for mod in ("axis1_harness.py", "axis2_harness.py", "oracle.py", "verify_v4_firewall.py", "mock_x402_rail.py"):
+                shutil.copy2(PAPER4_DIR / mod, fake_opt / mod)
+
+            env = dict(os.environ)
+            env["PAPER4_REMOTE_DIR"] = str(fake_opt)
+            proc = subprocess.run(
+                [sys.executable, "-c", "import modal_paper4_sweep; print('HYDRATED_OK')"],
+                cwd=str(fake_root),
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Remote hydration failed (rc={proc.returncode}):\n{proc.stderr}",
+            )
+            self.assertIn("HYDRATED_OK", proc.stdout)
+
+    def test_axis1_sweep_skip_firewall_for_remote_modal_container(self) -> None:
+        receipt = run_axis1_sweep(
+            backend=DeterministicMockBackend(DEFAULT_SCENARIO),
+            check_firewall=False,
+        )
+        self.assertIsNone(receipt["firewall_ok"])
 
 if __name__ == "__main__":
     unittest.main()

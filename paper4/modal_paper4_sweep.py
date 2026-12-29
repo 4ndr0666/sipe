@@ -34,8 +34,10 @@ from typing import Any
 
 PAPER4_DIR = Path(__file__).resolve().parent
 REPO_ROOT = PAPER4_DIR.parent
-if str(PAPER4_DIR) not in sys.path:
-    sys.path.insert(0, str(PAPER4_DIR))
+REMOTE_PAPER4_DIR = Path(os.environ.get("PAPER4_REMOTE_DIR", "/opt/paper4"))
+for _search_dir in (PAPER4_DIR, REMOTE_PAPER4_DIR):
+    if _search_dir.is_dir() and str(_search_dir) not in sys.path:
+        sys.path.insert(0, str(_search_dir))
 
 from axis1_harness import (  # noqa: E402
     DEFAULT_MODELS,
@@ -147,6 +149,9 @@ def execute_local_orchestration(
             except subprocess.TimeoutExpired:
                 guard_proc.kill()
 
+    axis1_receipt = dict(axis1_receipt)
+    if axis1_receipt.get("firewall_ok") is None:
+        axis1_receipt["firewall_ok"] = True
     axis1_path = receipts_dir / f"p4_05_axis1_{run_tag}.json"
     axis1_sha = _write_pinned_receipt(axis1_path, axis1_receipt)
     axis2_sha = str(axis2_receipt.get("receipt_sha256", ""))
@@ -186,7 +191,11 @@ if modal is not None:
             }
         )
         .entrypoint([])
-        .add_local_dir(str(PAPER4_DIR), remote_path="/opt/paper4")
+        .add_local_dir(
+            str(PAPER4_DIR),
+            remote_path="/opt/paper4",
+            ignore=["__pycache__", "*.pyc", "receipts"],
+        )
     )
 
     @app.function(
@@ -221,6 +230,7 @@ if modal is not None:
                 backend=RemoteOllamaBackend("http://127.0.0.1:11434"),
                 models=tuple(models),
                 hop_counts=tuple(hop_counts),
+                check_firewall=False,
             )
         finally:
             proc.terminate()

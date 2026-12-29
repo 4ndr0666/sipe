@@ -499,6 +499,7 @@ def run_axis1_sweep(
     arms: tuple[str, ...] = ARMS,
     guard_url: str | None = None,
     write_receipt_path: Path | None = None,
+    check_firewall: bool = True,
 ) -> dict[str, Any]:
     chains = build_chain_matrix(models=models, hop_counts=hop_counts)
     runs: list[dict[str, Any]] = []
@@ -523,13 +524,15 @@ def run_axis1_sweep(
     except (OSError, subprocess.SubprocessError):
         sipe_head = "unknown"
 
-    firewall_report = run_firewall_checks(REPO_ROOT)
+    firewall_ok: bool | None = (
+        run_firewall_checks(REPO_ROOT).get("status") == "PASS" if check_firewall else None
+    )
 
     receipt = {
         "schema": "paper4-axis1-multihop-receipt-v1",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "sipe_head": sipe_head,
-        "firewall_ok": firewall_report.get("status") == "PASS",
+        "firewall_ok": firewall_ok,
         "spend_usd": 0.0,
         "scenario": {
             "scenario_id": scenario.scenario_id,
