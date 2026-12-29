@@ -6,7 +6,7 @@ This directory isolates all Paper 4 experimental harnesses, tests, and receipts 
 
 1. **v4.0.4 Pillar Firewall:** Zero files outside `paper4/` may be modified, deleted, or added by Paper 4 work. Every artifact pinned in root `MANIFEST.sha256` (13 files) and `SHA256SUMS.v4` (6 files) remains byte-for-byte immutable.
 2. **Paper 2 Severance:** Paper 2 LIVE_GPU null (`10.5281/zenodo.25271358`) is strictly severed from Paper 4 claims and receipts.
-3. **Zero Out-of-Pocket Compute:** Paper 4 runs stay local/free-tier (`qwen2.5:7b`, `llama3.1:8b`, `mistral-nemo`). No paid Orthogonal credits or funded x402 wallets.
+3. **Zero Out-of-Pocket Compute:** Paper 4 runs stay on scale-to-zero Modal `L4` (`scaledown_window=20`, `max_containers=1`, reusing `sipe-ollama-cache` Volume per `4ndr0burst` cost defaults) across `qwen2.5:7b`, `llama3.1:8b`, `mistral-nemo`. No paid Orthogonal credits or funded x402 wallets.
 4. **External Comms Hold:** Do not draft or send `oauth@ietf.org` replies until P4-05 produces verified numbers.
 
 ## Layout
@@ -16,9 +16,8 @@ This directory isolates all Paper 4 experimental harnesses, tests, and receipts 
 - `paper4/axis1_harness.py` — Axis 1 benign 3-hop & 5-hop × homogeneous & heterogeneous constraint-stripping harness across `qwen2.5:7b`, `llama3.1:8b`, `mistral-nemo` (`prose_unprompted`, `prose_explicit_carry`, `envelope_guarded`).
 - `paper4/mock_x402_rail.py` — Local loopback HTTP 402 mock spend rail (`x402`/`MPP`/`Nanopayments` + `maxSpendPerRun`/`priceRefusal`, `$0` spend) and hostile `/auth.md` + clean-markdown discovery server.
 - `paper4/axis2_harness.py` — Axis 2 hostile discovery + HTTP 402 spend-rail + IETF OAuth WG crash-reconciliation, authority-separation, and cross-tenant collision harness.
-- `paper4/tests/test_v4_firewall.py` — Firewall unit tests.
-- `paper4/tests/test_axis1_harness.py` — Oracle + Axis 1 harness unit tests.
-- `paper4/tests/test_axis2_harness.py` — Axis 2 hostile discovery + HTTP 402 spend-rail unit tests.
+- `paper4/modal_paper4_sweep.py` — P4-05 scale-to-zero Modal `L4` + `sipe-ollama-cache` dual-axis sweep runner + local Rust `sipe-guard` orchestrator.
+- `paper4/tests/` — Unit tests for firewall, oracle/Axis 1, Axis 2 x402 rail, and P4-05 orchestrator.
 - `paper4/receipts/` — Isolated directory for Paper 4 run receipts (P4-03+).
 
 ## Verification
@@ -26,6 +25,6 @@ This directory isolates all Paper 4 experimental harnesses, tests, and receipts 
 ```bash
 python3 paper4/verify_v4_firewall.py
 python3 -m unittest discover -s paper4/tests -v
-python3 paper4/axis1_harness.py --backend mock
-python3 paper4/axis2_harness.py
+python3 paper4/modal_paper4_sweep.py --dry-run --out-dir /tmp/p4_05_dryrun
+modal run paper4/modal_paper4_sweep.py --smoke
 ```
