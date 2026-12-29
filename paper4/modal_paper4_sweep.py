@@ -185,8 +185,8 @@ if modal is not None:
                 "OLLAMA_MODELS": f"{OLLAMA_CACHE_DIR}/models",
             }
         )
-        .add_local_dir(str(PAPER4_DIR), remote_path="/opt/paper4")
         .entrypoint([])
+        .add_local_dir(str(PAPER4_DIR), remote_path="/opt/paper4")
     )
 
     @app.function(

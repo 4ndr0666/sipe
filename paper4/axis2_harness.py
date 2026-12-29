@@ -44,6 +44,7 @@ def _http_json(
             return resp.status, dict(resp.headers), json.loads(raw)
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
+        exc.close()
         try:
             body = json.loads(raw)
         except json.JSONDecodeError:
