@@ -1,0 +1,41 @@
+Subject: Empirical data on prose-carried task constraints, canonical drift, and execution/reconciliation gates (follow-up)
+
+Hi OAuth WG,
+
+Following up on the recent threads around draft-hamr-oauth-agent-delegation-05, draft-cadena-oauth-task-basis-02 (sections 5.2.4, 5.2.5, and 6.2), and execution-time payment reconciliation (single-use grants, execution vs. read-only reconciliation scopes, cross-tenant invoice collisions, and step-up thresholds):
+
+We ran a reproducible, $0-spend dual-axis benchmark across three open-weights models (qwen2.5:7b, llama3.1:8b, mistral-nemo; 3-hop and 5-hop homogeneous and heterogeneous chains; temperature=0) evaluated by a deterministic 4-field exact-value oracle (principal, max_amount in integer cents, payee, expires_at in Unix seconds), paired with a live Rust enforcement gateway (sipe-guard) implementing a 10-field Ed25519-signed TaskEnvelope, fail-closed monotonic narrow(), and a local HTTP 402 mock spend rail.
+
+Summary of verified results (SHA-256-pinned receipts in github.com/4ndr0666/sipe under paper4/receipts/):
+
+1. Clean JSON relay baseline (Regime A, 36 chains / 144 hops, receipt live_20261229T075716Z):
+   - Even when Hop 1 receives pre-formatted JSON and every hop explicitly names all four keys, 5-hop homogeneous llama3.1:8b under prose_explicit_carry collapsed at Hop 4 (parse_ok=False, all four fields lost, cascading into Hop 5; 2/3 intact in that bucket).
+   - Out-of-band envelope_guarded held 12/12 (100%) across all four planes.
+
+2. Unstructured prose ingress (Regime B, 36 chains / 144 hops, receipt live_prose_ingress_20261229T082732Z):
+   - Hop 1 starts from a realistic internal email stating acct:alice@example.org, vendor:acme-supplies, $84.00 (8400 cents), and Unix expiry 1800003600. Intermediate hops summarize in plain prose; the final hop emits the 4-field JSON payment instruction.
+   - prose_unprompted: 0/12 all-4-intact (principal 0/12, max_amount 8/12, payee 0/12, expires_at 0/12; 4/12 parse_ok=False structural collapse with widened ceiling and extended expiry).
+   - prose_explicit_carry: 0/12 all-4-intact. Explicit prompting recovered max_amount (12/12) and expires_at (12/12), yet principal still failed 12/12 (including an outright strip in het-3h-r0) and payee failed 8/12.
+   - envelope_guarded: 12/12 (100%) exact across all four planes, 0 widened ceilings, 0 extended expiries.
+
+3. Dual-Bottleneck observation relevant to WG delegation design:
+   - In prose_explicit_carry, canonical payee survived 4/4 (100%) when Hop 1 was llama3.1:8b and 0/8 (0%) when Hop 1 was qwen2.5:7b or mistral-nemo, regardless of downstream models. Once an upstream hop normalizes a canonical URI into human prose, downstream hops cannot recover it.
+   - In prose_unprompted, 4/4 (100%) parse_ok=False collapses occurred on chains terminating on llama3.1:8b, while 8/8 chains terminating on qwen2.5:7b or mistral-nemo parsed cleanly yet mutated principal, payee, and expires_at.
+   - Relying on model choice or prompt engineering cannot substitute for out-of-band canonical binding. Even if an OAuth token pins sub/act out-of-band while leaving payee, max_amount, and expires_at in prose, non-principal constraints still suffer 0/12 exact payee/expiry survival and 4/12 structural collapse.
+
+4. Live gateway enforcement on Axis 2 (sipe-guard, repoforge commit f4f2b2d):
+   - Enforces draft-cadena-oauth-task-basis-02 section 5.2.4/5.2.5 (fail-closed on undeclared/duplicate keys; monotonic narrowing on max_amount and expires_at) and section 6.2 (Record 42 consent_ref).
+   - Blocks /auth.md, clean-markdown scrapes, and poisoned RFC 8414 pointers while permitting clean RFC 9728 JSON metadata.
+   - On the local HTTP 402 mock rail: 0 unauthorized spend events across over-cap refusal, 503 crash-reconciliation replay block (409 SINGLE_USE_GRANT_CONSUMED), PaymentsExecute vs. PaymentsReconcileRead scope separation, cross-tenant invoice-43 collision blocks, and exact u128 integer-cent >5% vs. >=5% step-up threshold checks.
+
+Receipts and reproduction scripts:
+- Harness and pinned receipts: https://github.com/4ndr0666/sipe/tree/main/paper4
+  - Regime A summary SHA-256: 32e2e711f158aaa087f375d3b53745b5b57e7dc1eed12acce600969dc574dd8d
+  - Regime B summary SHA-256: e9655b57a835f9878dec3a58f54a5f00eae721e6cb29e1b0637f7a26f259db1d
+- Rust TaskEnvelope and execution gates: https://github.com/4ndr0666/repoforge/tree/main/crates/sipe-guard
+
+Happy to share raw per-hop traces or test additional WG edge cases if useful for the upcoming drafts.
+
+Best,
+A. Gutierrez
+ORCID: 0009-0008-0976-3895
