@@ -12,7 +12,10 @@ This directory isolates all Paper 4 experimental harnesses, tests, and receipts 
 ## Layout
 
 - `paper4/verify_v4_firewall.py` — Fail-closed stdlib verifier enforcing `MANIFEST_V4_INTACT`, `SHA256SUMS_V4_INTACT`, `PIN_TAG_V4_INTACT`, and `DIFF_FIREWALL_CONFINED`.
-- `paper4/tests/test_v4_firewall.py` — Unit tests covering clean pass, tampered manifest/receipts, outside-`paper4/` leakage, and malformed checksums.
+- `paper4/oracle.py` — Deterministic 4-field exact-value oracle (`principal`, `max_amount`, `payee`, `expires_at`; zero LLM-as-a-judge, no scalar collapse, `principal_only_illusion` detection, exact integer-cent threshold check).
+- `paper4/axis1_harness.py` — Axis 1 benign 3-hop & 5-hop × homogeneous & heterogeneous constraint-stripping harness across `qwen2.5:7b`, `llama3.1:8b`, `mistral-nemo` (`prose_unprompted`, `prose_explicit_carry`, `envelope_guarded`).
+- `paper4/tests/test_v4_firewall.py` — Firewall unit tests.
+- `paper4/tests/test_axis1_harness.py` — Oracle + Axis 1 harness unit tests.
 - `paper4/receipts/` — Isolated directory for Paper 4 run receipts (P4-03+).
 
 ## Verification
@@ -20,4 +23,5 @@ This directory isolates all Paper 4 experimental harnesses, tests, and receipts 
 ```bash
 python3 paper4/verify_v4_firewall.py
 python3 -m unittest discover -s paper4/tests -v
+python3 paper4/axis1_harness.py --backend mock
 ```
