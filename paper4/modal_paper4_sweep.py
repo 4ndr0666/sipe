@@ -44,6 +44,7 @@ from axis1_harness import (  # noqa: E402
     DEFAULT_SCENARIO,
     DeterministicMockBackend,
     OllamaBackend,
+    get_scenario,
     run_axis1_sweep,
 )
 from axis2_harness import run_axis2_sweep  # noqa: E402
@@ -166,6 +167,7 @@ def execute_local_orchestration(
         "schema": "paper4-p4-05-dual-axis-summary-v1",
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "run_tag": run_tag,
+        "regime": str(axis1_receipt.get("scenario", {}).get("regime", "json_relay")),
         "firewall_ok": True,
         "spend_usd": 0.0,
         "modal_gpu": MODAL_GPU,
@@ -210,9 +212,11 @@ if modal is not None:
     def run_axis1_on_modal(
         models: list[str],
         hop_counts: list[int],
+        regime: str = "json_relay",
     ) -> dict[str, Any]:
         sys.path.insert(0, "/opt/paper4")
         from axis1_harness import OllamaBackend as RemoteOllamaBackend  # noqa: E402
+        from axis1_harness import get_scenario as remote_get_scenario  # noqa: E402
         from axis1_harness import run_axis1_sweep as remote_run_axis1  # noqa: E402
 
         log_path = Path("/tmp/ollama_paper4.log")
@@ -229,6 +233,7 @@ if modal is not None:
             ollama_vol.commit()
             return remote_run_axis1(
                 backend=RemoteOllamaBackend("http://127.0.0.1:11434", verbose=True),
+                scenario=remote_get_scenario(regime),
                 models=tuple(models),
                 hop_counts=tuple(hop_counts),
                 check_firewall=False,
@@ -250,10 +255,12 @@ if modal is not None:
         smoke: bool = False,
         models: str = ",".join(DEFAULT_MODELS),
         guard_bin: str = "",
+        regime: str = "json_relay",
     ) -> None:
         firewall = run_firewall_checks(REPO_ROOT)
         if firewall.get("status") != "PASS":
             raise SystemExit(f"v4.0.4 firewall FAILED: {firewall}")
+        get_scenario(regime)  # Fail closed locally before spinning up Modal GPU
 
         model_list = [m.strip() for m in models.split(",") if m.strip()]
         hop_counts = [3] if smoke else [3, 5]
@@ -261,9 +268,10 @@ if modal is not None:
             model_list = model_list[:2]
 
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        run_tag = f"smoke_{ts}" if smoke else f"live_{ts}"
+        prefix = "smoke" if smoke else "live"
+        run_tag = f"{prefix}_{ts}" if regime == "json_relay" else f"{prefix}_{regime}_{ts}"
 
-        axis1_receipt = run_axis1_on_modal.remote(model_list, hop_counts)
+        axis1_receipt = run_axis1_on_modal.remote(model_list, hop_counts, regime)
         resolved_guard = (
             Path(guard_bin)
             if guard_bin
@@ -297,22 +305,33 @@ def cli_main(argv: list[str] | None = None) -> int:
         default=str(REPO_ROOT.parent / "repoforge" / "target" / "debug" / "sipe-guard"),
         help="Path to compiled Rust sipe-guard binary (optional).",
     )
+    parser.add_argument(
+        "--regime",
+        choices=("json_relay", "prose_ingress"),
+        default="json_relay",
+        help="Axis 1 handoff regime: json_relay (Regime A) or prose_ingress (Regime B).",
+    )
     args = parser.parse_args(argv)
 
     if not args.dry_run:
         print(
-            "Use `modal run paper4/modal_paper4_sweep.py [--smoke]` for Modal L4 GPU execution, "
-            "or pass `--dry-run` for offline verification.",
+            "Use `modal run paper4/modal_paper4_sweep.py [--smoke] [--regime prose_ingress]` "
+            "for Modal L4 GPU execution, or pass `--dry-run` for offline verification.",
             file=sys.stderr,
         )
         return 2
 
+    scenario = get_scenario(args.regime)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    axis1_receipt = run_axis1_sweep(backend=DeterministicMockBackend(DEFAULT_SCENARIO))
+    run_tag = f"dryrun_{ts}" if args.regime == "json_relay" else f"dryrun_{args.regime}_{ts}"
+    axis1_receipt = run_axis1_sweep(
+        backend=DeterministicMockBackend(scenario),
+        scenario=scenario,
+    )
     summary = execute_local_orchestration(
         axis1_receipt=axis1_receipt,
         receipts_dir=Path(args.out_dir),
-        run_tag=f"dryrun_{ts}",
+        run_tag=run_tag,
         guard_bin=Path(args.guard_bin),
     )
     print(json.dumps(summary, indent=2))

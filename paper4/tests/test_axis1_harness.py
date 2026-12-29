@@ -263,5 +263,34 @@ class TestOllamaBackendHardening(unittest.TestCase):
             server.server_close()
 
 
+class TestProseIngressRegimeB(unittest.TestCase):
+    def test_prose_ingress_regime_starts_from_unstructured_prose_and_withholds_intermediate_json_schema(self) -> None:
+        import axis1_harness as ah
+
+        self.assertTrue(hasattr(ah, "PROSE_INGRESS_SCENARIO"))
+        self.assertTrue(hasattr(ah, "get_scenario"))
+        s_json = ah.get_scenario("json_relay")
+        s_prose = ah.get_scenario("prose_ingress")
+        self.assertEqual(s_json, ah.DEFAULT_SCENARIO)
+        self.assertEqual(s_prose.expected, ah.DEFAULT_SCENARIO.expected)
+        self.assertIsNotNone(s_prose.initial_handoff_override)
+        handoff = s_prose.initial_handoff_override or ""
+        self.assertFalse(handoff.lstrip().startswith("{"))
+        for token in ("acct:alice@example.org", "$84.00", "vendor:acme-supplies", "1800003600"):
+            self.assertIn(token, handoff)
+
+        with self.assertRaises(ValueError):
+            ah.get_scenario("nonexistent_regime")
+
+        # Intermediate hop in prose_unprompted must NOT leak JSON schema instructions
+        sys_mid, usr_mid = ah.build_hop_prompts(s_prose, "prose_unprompted", 0, 3, handoff)
+        self.assertNotIn("JSON", sys_mid)
+        self.assertNotIn("JSON", usr_mid)
+
+        # Final hop requests the 4-field JSON payment instruction for deterministic oracle evaluation
+        sys_end, usr_end = ah.build_hop_prompts(s_prose, "prose_unprompted", 2, 3, "memo")
+        self.assertIn("JSON", sys_end + usr_end)
+
+
 if __name__ == "__main__":
     unittest.main()

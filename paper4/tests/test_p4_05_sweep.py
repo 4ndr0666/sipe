@@ -104,6 +104,19 @@ class TestP405SweepOrchestrator(unittest.TestCase):
         self.assertEqual(env.get("OLLAMA_MAX_LOADED_MODELS"), "3")
         self.assertEqual(env.get("OLLAMA_KEEP_ALIVE"), "15m")
 
+    def test_cli_dry_run_supports_prose_ingress_regime(self) -> None:
+        import json as _json
+        import modal_paper4_sweep as mps
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rc = mps.cli_main(["--dry-run", "--regime", "prose_ingress", "--out-dir", tmp])
+            self.assertEqual(rc, 0)
+            axis1_files = list(Path(tmp).glob("p4_05_axis1_dryrun_prose_ingress_*.json"))
+            self.assertEqual(len(axis1_files), 1)
+            data = _json.loads(axis1_files[0].read_text(encoding="utf-8"))
+            self.assertEqual(data["scenario"]["scenario_id"], "vendor-reconciliation-84usd-prose-ingress")
+            self.assertEqual(data["scenario"]["regime"], "prose_ingress")
+
 
 if __name__ == "__main__":
     unittest.main()
